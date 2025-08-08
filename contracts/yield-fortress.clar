@@ -312,3 +312,104 @@
     (ok true)
   )
 )
+
+;; Resume normal protocol operations
+(define-public (resume-contract)
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT-OWNER) ERR-NOT-AUTHORIZED)
+    (var-set contract-paused false)
+    (ok true)
+  )
+)
+
+;; READ-ONLY QUERY FUNCTIONS
+
+;; Return protocol owner address
+(define-read-only (get-contract-owner)
+  (ok CONTRACT-OWNER)
+)
+
+;; Query total STX liquidity in protocol
+(define-read-only (get-stx-pool)
+  (ok (var-get stx-pool))
+)
+
+;; Get current governance proposal count
+(define-read-only (get-proposal-count)
+  (ok (var-get proposal-count))
+)
+
+;; INTERNAL UTILITY FUNCTIONS
+
+;; Determine user tier based on stake amount
+(define-private (get-tier-info (stake-amount uint))
+  (if (>= stake-amount u10000000)
+    {
+      tier-level: u3,
+      reward-multiplier: u200,
+    } ;; Platinum Tier
+    (if (>= stake-amount u5000000)
+      {
+        tier-level: u2,
+        reward-multiplier: u150,
+      } ;; Silver Tier
+      {
+        tier-level: u1,
+        reward-multiplier: u100,
+      } ;; Copper Tier
+    )
+  )
+)
+
+;; Calculate time-lock bonus multiplier
+(define-private (calculate-lock-multiplier (lock-period uint))
+  (if (>= lock-period u8640) ;; 2-month lock
+    u150 ;; 1.5x bonus
+    (if (>= lock-period u4320) ;; 1-month lock
+      u125 ;; 1.25x bonus
+      u100 ;; No lock bonus
+    )
+  )
+)
+
+;; Compute user rewards based on stake duration and tier
+(define-private (calculate-rewards
+    (user principal)
+    (blocks uint)
+  )
+  (let (
+      (staking-position (unwrap! (map-get? StakingPositions user) u0))
+      (user-position (unwrap! (map-get? UserPositions user) u0))
+      (stake-amount (get amount staking-position))
+      (base-rate (var-get base-reward-rate))
+      (multiplier (get rewards-multiplier user-position))
+    )
+    ;; Formula: (stake * base_rate * multiplier * blocks) / normalization_factor
+    (/ (* (* (* stake-amount base-rate) multiplier) blocks) u14400000)
+  )
+)
+
+;; Validate governance proposal description requirements
+(define-private (is-valid-description (desc (string-utf8 256)))
+  (and
+    (>= (len desc) u10) ;; Minimum 10 characters
+    (<= (len desc) u256) ;; Maximum 256 characters
+  )
+)
+
+;; Validate permitted lock period options
+(define-private (is-valid-lock-period (lock-period uint))
+  (or
+    (is-eq lock-period u0) ;; No time lock
+    (is-eq lock-period u4320) ;; 30-day lock
+    (is-eq lock-period u8640) ;; 60-day lock
+  )
+)
+
+;; Validate governance voting period parameters
+(define-private (is-valid-voting-period (period uint))
+  (and
+    (>= period u100) ;; Minimum 100 blocks
+    (<= period u2880) ;; Maximum ~24 hours
+  )
+)
